@@ -1,0 +1,11 @@
+# The deployable web app is the Next.js project in frontend/ (it has its own
+# package.json and package-lock.json). Building from that base directory makes
+# Netlify install the frontend's dependencies and apply the Next.js runtime.
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  # Next.js 16 and the frontend's "engines" field require Node 22 or newer.
+  NODE_VERSION = "22"
