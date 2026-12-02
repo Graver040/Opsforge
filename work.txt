@@ -1,0 +1,664 @@
+OpsForge Learning Log
+a3304d6a0816b7ed699ceb0111f1bce4a5a6bc8d604ea5333053504270e03a19
+We are building one file at a time. Update this log as each file changes.
+
+Step 1 - Start the backend
+
+File: backend/package.json
+Purpose: Describes the backend, dependencies, and commands.
+How it works:
+- type: module enables JavaScript import syntax.
+- npm start loads .env and runs src/server.js.
+- npm run dev also watches files and restarts after edits.
+- express handles HTTP requests and responses.
+- pg, redis, and kafkajs are installed for later steps, but unused so far.
+
+File: backend/.env
+Purpose: Stores local configuration outside the JavaScript source.
+How it works: Node loads it using --env-file in the package.json commands.
+PORT selects the server port. Other connection values are for later steps.
+This file is excluded from version control by .gitignore.
+
+File: backend/.env.example
+Purpose: Shareable configuration template to copy to .env and customize.
+
+File: backend/src/server.js
+Purpose: Starts the HTTP server and exposes a health endpoint.
+How it works, in source order:
+1. Import Express from the installed express package.
+2. express() creates the application that handles incoming requests.
+3. Read PORT from the environment; use 4000 if missing.
+4. express.json parses incoming JSON bodies up to 100 KB. It runs before
+   routes and makes parsed data available through request.body.
+5. app.get registers a handler for GET requests to /health.
+   request describes the incoming request; response sends the reply.
+6. response.json sends JSON with HTTP status 200 by default.
+7. app.listen listens on the local computer at the selected port.
+   Its callback prints the address once listening starts.
+
+Request flow:
+Browser GET /health -> Express middleware -> route handler -> JSON response.
+
+Run from backend: npm run dev
+Open: http://localhost:4000/health
+Expected response: {"status":"ok","service":"opsforge-api"}
+Stop the server: Ctrl+C in its terminal.
+
+Current scope:
+The health response confirms that the HTTP server can answer requests.
+PostgreSQL, Redis, Kafka, and authentication are not connected yet.
+The earlier /ready endpoint was removed until connections are implemented.
+
+File: .gitignore
+Purpose: Excludes dependencies, local secrets, logs, and macOS metadata.
+
+File: README.md
+Purpose: Provides project setup and run instructions.
+
+Step 2 - Define the PostgreSQL connection
+
+File: backend/src/config/db.js
+Purpose: Provides one reusable database connection pool for the backend.
+How it works:
+1. Import pg, the PostgreSQL client library.
+2. Check DATABASE_URL is configured and give a clear error if missing.
+3. Create a Pool that opens connections as queries need them.
+4. max: 10 limits this process to ten database connections.
+5. connectionTimeoutMillis: 3000 limits waiting for a connection to 3 seconds.
+6. idleTimeoutMillis: 30000 closes unused connections after 30 seconds.
+7. The error listener handles unexpected errors on idle connections.
+   Individual queries still need their own error handling.
+8. Export the pool so other files can import it and call pool.query(...).
+
+Expected future flow:
+Route -> database query through pool -> PostgreSQL -> result -> response.
+
+This file does not create a database or tables. Creating the Pool does not
+verify connectivity. server.js does not import this file yet, so /health
+continues to work without PostgreSQL. We will wire the startup check next.
+DATABASE_URL in .env must match the locally installed PostgreSQL instance;
+the earlier Docker credentials may need replacing.
+
+Architecture plan:
+For this milestone we use one backend with modules, plus a separate Kafka
+alert worker later. A module is a code boundary inside an application.
+A microservice is independently deployable and communicates with other
+services over a network or messages; a separate file is not a microservice.
+Planned modules: authentication, teams, service catalogue, incidents, alerts.
+Later responsibilities: SLA tracking, escalation, notification delivery.
+PostgreSQL, Redis, and Kafka are infrastructure, not our business services.
+
+Next step: Verify local PostgreSQL and connect the pool to server startup.
+
+Step 3 - Check the database before starting the server
+
+File changed: backend/src/server.js
+Purpose: Start accepting requests only after a successful database check.
+How it works:
+1. Import the shared pool from ./config/db.js.
+2. Define async startServer so we can await a database query.
+3. SELECT 1 asks PostgreSQL to return the number 1. It tests connectivity
+   without needing tables and does not change data.
+4. await waits for that query to finish before calling app.listen.
+5. A successful query prints PostgreSQL connected, then starts the API.
+6. catch reports database failure, closes the pool, and sets exit code 1.
+7. The server error listener handles listening failures such as a busy port.
+8. startServer() calls the function; defining it alone would not run it.
+
+Startup flow:
+Load .env -> import pool -> SELECT 1 -> start HTTP server -> accept requests.
+
+The /health endpoint checks the running API, not ongoing database health.
+Unlike Step 1, startup now requires a reachable PostgreSQL database.
+The earlier statement that server.js does not import db.js describes Step 2
+only and is superseded by this step.
+
+Local setup status:
+psql and pg_isready were not found on the shell path. PostgreSQL installation
+and the credentials in .env still need verifying. No database was created.
+
+Next step: Set up local PostgreSQL and verify DATABASE_URL, then create tables.
+
+Step 4 - Define the users table
+
+Verified progress: The user installed PostgreSQL 17 through Homebrew and
+reported a successful backend startup: PostgreSQL connected, port 4000.
+This supersedes the earlier unverified installation status.
+
+File: backend/schema.sql
+Purpose: Defines the users table for registration and login.
+How it works:
+1. CREATE TABLE defines a table; IF NOT EXISTS skips creation if it exists.
+   It does not update the structure of an existing table.
+2. id is a database-generated whole number and the unique primary key.
+3. name is required, limited to 100 characters, and cannot be only spaces.
+4. email is required, unique, and limited to 255 characters. The CHECK
+   requires lowercase email without leading or trailing spaces, so the API
+   must normalize it before saving. Full email validation comes in the API.
+5. password_hash stores a hash produced by the registration code, never
+   the original password. Hashing will be added in the next step.
+6. created_at records the creation instant using a timezone-aware timestamp.
+7. NOT NULL means a value must be provided unless a default generates it.
+
+Run from backend in a second terminal:
+psql -h localhost -U opsforge -d opsforge -v ON_ERROR_STOP=1 -f schema.sql
+Enter the local opsforge database password when prompted.
+Inspect with:
+psql -h localhost -U opsforge -d opsforge -c '\d users'
+
+The file is written but has not yet been applied to the database by the agent.
+Next step: Add password hashing and a registration route, one file at a time.
+
+Step 5 - Register a user
+
+The user confirmed that the users table exists with the expected constraints.
+
+File: backend/src/routes/auth.routes.js
+Purpose: Handles POST /auth/register to create an account.
+How it works:
+1. Router groups authentication endpoints in their own file.
+2. Read name, email, and password from the JSON request body.
+3. Validate field types, a nonempty name, basic email format, and password
+   length. Invalid input returns HTTP 400 before hashing or querying.
+4. Limit passwords to 72 UTF-8 bytes because bcrypt ignores bytes beyond
+   that limit. Passwords are not trimmed or otherwise changed.
+5. bcrypt.hash(password, 12) creates a salted hash with cost factor 12.
+   The asynchronous call avoids using bcrypt's synchronous API.
+6. pool.query inserts the name, normalized email, and password hash.
+   $1, $2, $3 are parameter placeholders; values are passed separately
+   so user input is not interpreted as SQL code.
+7. RETURNING selects only safe account fields, excluding the hash.
+8. HTTP 201 means created; 409 means duplicate email; 500 means an
+   unexpected failure. Database error 23505 means a unique violation.
+9. The database unique constraint handles simultaneous duplicate requests.
+10. Export the router so server.js can mount it.
+
+File changed: backend/src/server.js
+Imports authRoutes and mounts it at /auth after JSON middleware.
+The /auth prefix plus the /register route produces /auth/register.
+
+File changed: backend/package.json
+Adds bcryptjs as the password hashing dependency.
+
+Request flow:
+POST /auth/register -> parse JSON -> validate -> hash password -> insert
+into PostgreSQL -> return public user fields.
+
+Registration creates an account but does not yet log the user in.
+Next step: Login with password verification and session/token handling.
+
+Step 6 - Login and create a session
+
+File changed: backend/schema.sql
+Adds sessions: token_hash uniquely identifies a session, user_id references
+users, created_at records creation, and expires_at records the deadline.
+ON DELETE CASCADE removes sessions when their user is deleted.
+Apply the schema again to create the new table; existing users are preserved.
+
+File changed: backend/src/routes/auth.routes.js
+Adds POST /auth/login:
+1. Validate email and password types and lengths.
+2. Normalize email and find the user with a parameterized SELECT.
+3. bcrypt.compare checks the supplied password against the stored hash.
+4. Unknown users and wrong passwords both return HTTP 401 with the same text.
+5. Node's built-in crypto generates a random 32-byte session token.
+6. SHA-256 hashes this random token before database storage. Passwords use
+   bcrypt; high-entropy session tokens use SHA-256 for lookup.
+7. Insert the session with an expiry 24 hours after creation.
+8. Return the original token, expiry, and public user fields. no-store asks
+   clients not to cache this sensitive response. Never share or log the token.
+
+Flow: email/password -> find user -> compare hash -> create session -> token.
+This is an opaque session token, not a JWT. Future protected-route middleware
+will hash the incoming Bearer token and check the session and expiry.
+Expiry enforcement and logout will be implemented in that next step.
+Redis login rate limiting is still pending. Login is for local learning so far.
+
+Verification: JavaScript syntax checked. Database changes and login requests
+are left for the user to run as part of the file-by-file learning workflow.
+
+Step 7 - Protect routes with session verification
+
+Verified progress: The user received HTTP 200 from POST /auth/login with
+a token, expiry, and public user fields. The sessions table is operational.
+
+File: backend/src/middleware/auth.middleware.js
+Purpose: Check the session before a protected route runs.
+How it works:
+1. Middleware is a function between an incoming request and its handler.
+2. Read Authorization and require Bearer followed by a 64-digit hex token.
+3. Hash the original token with SHA-256, matching the login storage method.
+4. Query sessions joined to users, matching the hash and checking that the
+   expiry is later than the database's current time.
+5. Missing, malformed, unknown, or expired tokens return HTTP 401.
+6. Attach public user details to request.user for later route handlers.
+7. next() passes control to the next handler only after verification.
+8. Database errors return HTTP 500, never authenticated access.
+9. Cache-Control: no-store tells clients not to cache protected responses.
+
+File changed: backend/src/routes/auth.routes.js
+Imports requireAuth and adds GET /auth/me with that middleware.
+Flow: GET /auth/me + Authorization header -> requireAuth -> database check
+-> request.user -> route returns user JSON.
+Other routes are not automatically protected; attach requireAuth explicitly.
+Expired sessions are rejected but not yet deleted; logout is still pending.
+
+Verification: Both changed JavaScript files pass syntax checks. The user
+will test a valid token and a request with no token through curl.
+Next step: Logout to revoke a session, then Redis login rate limiting.
+
+Step 8 - Log out of the current session
+
+Verified progress: The user received HTTP 200 and public user details from
+GET /auth/me using a real session token. Protected-route verification works.
+
+File changed: backend/src/middleware/auth.middleware.js
+After verification, attach the token hash to request.sessionTokenHash so
+later handlers can identify the current session without hashing it again.
+This value stays inside the backend and is not returned to the client.
+
+File changed: backend/src/routes/auth.routes.js
+Adds POST /auth/logout behind requireAuth.
+1. The middleware verifies the supplied Bearer token and expiry.
+2. DELETE removes only the session matching request.sessionTokenHash.
+3. A parameterized query keeps the SQL and input separate.
+4. HTTP 204 means success with no response body.
+5. Database failure returns HTTP 500 instead of claiming logout succeeded.
+
+Flow: POST /auth/logout -> verify session -> delete session -> HTTP 204.
+Subsequent protected requests with the same token return HTTP 401.
+Other sessions for the same user remain active. Repeating logout with the
+revoked token returns 401 because this endpoint requires a valid session.
+No schema changes or new packages are needed.
+
+Verification: Changed files pass syntax checks. User will verify logout
+returns 204 and that the same token then gets 401 from GET /auth/me.
+Next step: Connect Redis and add login rate limiting.
+
+Step 9 - Prepare the Redis client
+
+File: backend/src/config/redis.js
+Purpose: Define a shared Redis client for temporary counters and cache data.
+How it works:
+1. Import createClient from the installed redis package.
+2. Require REDIS_URL so a missing setting gives a clear error.
+3. createClient constructs the client but does not connect automatically.
+4. connectTimeout limits the time spent establishing a connection.
+5. reconnectStrategy: false disables automatic reconnect attempts for now;
+   an explicit connection failure can be handled by our startup code.
+6. disableOfflineQueue prevents commands accumulating while disconnected.
+7. An error listener reports connection failures without logging secrets.
+8. Export the shared client for startup and rate-limiting middleware.
+
+Local verification: redis-cli on 127.0.0.1 port 6379 returned PONG.
+The example configuration now uses 6379 instead of the former Docker port.
+Set REDIS_URL=redis://localhost:6379 in backend/.env as well.
+The client is not yet imported by server.js, and login is not rate limited.
+Next step: Connect Redis during startup, then add login rate limiting.
+
+Step 10 - Connect Redis before accepting requests
+
+File changed: backend/src/server.js
+Purpose: Verify both PostgreSQL and Redis before starting the HTTP server.
+How it works:
+1. Import the shared client from config/redis.js.
+2. After SELECT 1 succeeds, await redis.connect() opens the connection.
+3. await redis.ping() sends PING and verifies Redis can answer commands.
+4. Print Redis connected and start listening only after both checks pass.
+5. If startup or listening fails, destroy an open Redis connection and close
+   the PostgreSQL pool so those connections do not keep the process alive.
+6. The catch message is now Startup failed because either dependency can fail.
+
+Startup flow:
+Load configuration -> PostgreSQL check -> Redis connection -> Redis PING
+-> start HTTP server.
+
+Ensure backend/.env uses REDIS_URL=redis://localhost:6379 for local Redis.
+Expected terminal output:
+PostgreSQL connected
+Redis connected
+OpsForge API: http://localhost:4000
+
+Verification: server.js passes its syntax check. Live startup is left for
+the user to verify in their running terminal. Login rate limiting is not
+enabled yet; connecting Redis prepares the client for the next file.
+Next step: Add login rate-limiting middleware using Redis counters.
+
+Step 11 - Limit repeated login attempts
+
+File: backend/src/middleware/loginRateLimit.middleware.js
+Purpose: Allow five POST /auth/login attempts per IP in a 60-second window.
+How it works:
+1. Import the connected shared Redis client.
+2. Build a key from request.ip, for example opsforge:login:127.0.0.1.
+3. redis.eval runs a short Lua script inside Redis. INCR adds one to the
+   attempt counter; if this is its first attempt, EXPIRE sets a 60-second TTL.
+4. The script executes atomically so simultaneous requests cannot leave
+   a counter without an expiry between separate INCR and EXPIRE commands.
+5. TTL returns how many seconds remain. Attempts do not extend the window.
+6. Requests 1 through 5 proceed through next(); later requests return 429.
+7. Retry-After tells the client how many seconds to wait before trying again.
+8. Redis failures return 503, preventing an unprotected fallback for login.
+
+File changed: backend/src/routes/auth.routes.js
+Mount loginRateLimit before the login handler, so it runs before password
+verification and database session creation.
+
+Flow: login request -> Redis counter -> allowed? -> normal login handler.
+All attempts count, including successful logins and invalid credentials.
+Redis automatically removes the counter when its window expires.
+Local requests share an IP, so testing may briefly block your own login.
+This implementation uses Express request.ip with default trust proxy off;
+deployment behind a proxy will require deliberate trusted-proxy configuration.
+Registration is not covered by this login-only limiter.
+
+Verification: Both changed files pass syntax checks. User can send six login
+requests within one minute: first five reach login, sixth returns 429.
+Existing login requests may already have consumed some of that allowance.
+Next step: Define services and incidents for the core incident workflow.
+
+Step 12 - Define monitored services
+
+File changed: backend/schema.sql
+Purpose: Add services, the systems that incidents will refer to.
+Examples: payment-api, authentication-api, inventory-api.
+These records describe monitored systems, not separately running OpsForge
+microservices. Creating a row does not deploy or monitor that system yet.
+
+Columns:
+- id: Automatically generated unique service identifier.
+- name: Required unique name, up to 100 characters, stored lowercase and
+  without surrounding spaces. The API will normalize input before saving.
+- description: Optional descriptive text; omitted values default to empty text.
+- created_by: Required foreign key to users.id, recording the creator.
+  This is not team ownership or a complete authorization policy.
+- created_at: Database-generated creation timestamp.
+
+REFERENCES users(id) prevents linking a service to a nonexistent creator.
+Default foreign-key behavior prevents deleting a user still referenced here.
+UNIQUE prevents duplicate service names in our current single workspace.
+Future organization support will need names scoped to an organization.
+
+Apply from backend:
+psql -h localhost -U opsforge -d opsforge -v ON_ERROR_STOP=1 -f schema.sql
+Inspect:
+psql -h localhost -U opsforge -d opsforge -c '\d services'
+
+Existing tables and records remain intact when the schema is reapplied.
+No sample records or database changes have been executed by the agent.
+Next step: Create service routes to add and list monitored services.
+
+Step 13 - Create and list services
+
+File: backend/src/routes/service.routes.js
+Purpose: Provide authenticated POST /services and GET /services endpoints.
+How it works:
+1. Router groups the service endpoints.
+2. router.use(requireAuth) protects every route declared after it. The
+   middleware verifies the token and makes request.user available.
+3. POST validates a nonempty name up to 100 characters and a description
+   up to 2000 characters. Omitting description uses an empty string.
+4. Normalize the name to lowercase and trim surrounding whitespace.
+5. Insert through a parameterized query, taking created_by from the verified
+   user, never from a user-supplied creator ID.
+6. Return the created service with HTTP 201; duplicate names return 409.
+7. GET selects the most recent 100 services in stable descending order.
+8. Database failures return HTTP 500 with a generic client error.
+
+File changed: backend/src/server.js
+Imports serviceRoutes and mounts it at /services. The router path / becomes
+/services because Express combines the mount prefix with the route path.
+
+Flow: Bearer token -> requireAuth -> validation/query -> PostgreSQL -> JSON.
+Current access model is one shared workspace: all logged-in users can list
+and create services. Organization isolation and roles are not implemented.
+Listing is capped at 100 records; pagination and Redis caching come later.
+
+Verification: Both changed files pass syntax checks. Apply schema.sql before
+testing. User will verify creation, listing, duplicates, and missing tokens.
+Next step: Define the incidents table and its link to services.
+
+Step 14 - Complete the incident demo
+
+backend/schema.sql: Adds incidents linked to services and users. The status
+check keeps timestamps consistent, and a unique service_id/alert_id pair
+prevents duplicate Kafka deliveries from creating extra incidents.
+
+backend/src/incidents.js: Validates incident input and shares a parameterized
+insert between manual incident creation and the Kafka worker.
+
+backend/src/routes/incident.routes.js: Authenticated list and create routes,
+plus acknowledge and resolve. Each status update checks the prior status in
+the same SQL statement so simultaneous requests cannot skip a transition.
+
+backend/src/config/kafka.js: Sets up the topic, producer, and consumer.
+backend/src/routes/alert.routes.js: Validates an authenticated alert, checks
+its service, and publishes to Kafka. A 202 means queued, not yet processed.
+backend/src/workers/alert.worker.js: Reads alert messages in a separate
+process and saves incidents. If a message is delivered twice, the database
+accepts just one insert. npm run worker starts this process.
+
+backend/src/server.js: Mounts the incident and alert routes, serves the
+dashboard, and returns JSON for unexpected request errors.
+backend/public/index.html: Defines the login, service, and incident forms.
+backend/public/desk.js: Calls the API and keeps the token in memory. Refreshing
+the whole page requires signing in again. The dashboard's Refresh button
+reloads incidents without signing out. Retrying an unchanged, unconfirmed
+alert reuses its alert ID.
+backend/public/desk.css: Styles the desk and makes its layout responsive.
+
+Demo flow: sign in -> create a service -> create an incident or send a Kafka
+alert -> acknowledge -> resolve. See README.md for setup and commands.
+
+Verification: A temporary PostgreSQL schema and the local Redis instance
+passed a smoke test for registration, login, logout, services, incident
+creation and transitions, invalid input, and alert ID deduplication at
+the database. The server returned the dashboard and its script. Kafka
+broker delivery and browser interactions still need a live demo.
+
+Completion milestone - November 26
+
+backend/schema.sql: Adds roles, teams/members, service ownership, SLA policies,
+incident assignment/deadlines, timeline, postmortem, durable notification jobs,
+and Kafka dead letters. Database triggers create the incident's first timeline
+entry and notification in the same transaction as the incident. Reapplying
+the schema preserves records. Existing incidents receive default deadlines.
+
+backend/src/transaction.js: Runs BEGIN/COMMIT/ROLLBACK and stores the acting
+user ID in transaction-local state so audit entries identify the operator.
+backend/src/middleware/roles.js: Blocks viewer mutations and restricts admin
+actions. Authentication reads the current role on every request.
+backend/src/routes/team.routes.js: Users directory, role management, teams,
+team members, and escalation contact. Team creators become leads.
+backend/src/routes/service.routes.js: Adds team and primary on-call ownership.
+backend/src/routes/incident.routes.js: Adds assignment, incident details,
+timeline, notification statuses, and resolved-incident postmortems.
+
+backend/src/operations.js: Scans durable SLA deadlines using row locks.
+It records breaches and queues up to three escalation steps for each phase.
+An acknowledgement switches from acknowledgement to resolution monitoring.
+Delivery rechecks status, then either marks a preview or calls Resend.
+Failures back off with at most five attempts; old/failed jobs remain visible.
+Idempotency keys reduce duplicate email submission within Resend's window.
+backend/src/workers/operations.worker.js: Runs deadline and delivery work in
+a separate process. Use npm run operations. Restarting resumes queued work.
+backend/src/routes/operations.routes.js: Summary, policies, queue state,
+admin-only failed-job retry, and dead-letter inspection.
+
+backend/src/workers/alert.worker.js: Now persists malformed/invalid messages
+as dead letters rather than silently dropping them.
+backend/src/scripts/setup.js: Applies schema.sql transactionally using Node,
+so no psql command is required. npm run db:setup.
+backend/src/scripts/admin.js: Explicit local administrator bootstrap by email.
+It never gives the first public registrant automatic administrator rights.
+
+backend/public/index.html, desk.js, desk.css: Browser registration, overview,
+status filter, assignment, incident detail/history, postmortem, teams,
+ownership, admin role/policy controls, notification status and retry.
+
+backend/test/system.test.js: Runs against an isolated temporary schema.
+Verified with real local PostgreSQL, Redis, and Kafka: register/login/logout,
+services, ownership, viewer restrictions, incidents, concurrent SLA scans,
+cancelled escalation after acknowledgement, resolution breaches, postmortem,
+preview and mocked failed/successful email delivery, retry limits, duplicate
+alerts, Kafka worker consumption, and malformed-message dead-letter handling.
+
+Browser QA: Signed in with a disposable demo account, created, acknowledged,
+and resolved an incident, inspected timeline and notification previews, and
+saved a postmortem. No real email was sent.
+
+Current boundary: One trusted workspace with explicit on-call assignment,
+three escalation steps per phase, and email notification support. Production
+tenancy, rotating schedules, SMS/Slack, delivery webhooks, and deployment
+infrastructure are extensions; see README.md for full limitations.
+
+Next.js frontend migration
+
+frontend/package.json: Runs Next.js 16 with React 19. npm run dev serves
+port 3000; npm run build produces the production build; npm start serves it.
+frontend/next.config.mjs: Proxies /api/* to Express on port 4001. BACKEND_URL
+can change that server address without putting credentials into browser code.
+frontend/.env.example: Documents this optional local server setting.
+frontend/app/layout.js: Sets page metadata and loads the shared stylesheet.
+frontend/app/page.js: App Router entry point, rendering IncidentDesk.
+frontend/app/error.js: Provides a recoverable rendering error screen.
+frontend/app/globals.css: Preserves the paper/green visual language and adds
+responsive layouts, keyboard focus states, role badges, and queue metrics.
+
+frontend/components/incident-desk.js: Manages the in-memory session, API
+requests, workspace navigation, data loading, filters, and mutations. Uses
+React state instead of manual DOM edits; deferred search keeps typing
+responsive. Stale responses are guarded against session changes. Login
+tokens never enter localStorage. Reloading requires signing in again.
+frontend/components/forms.js: Reusable forms, fields, selectors, and panels.
+Forms provide pending states, prevent duplicate submission, and optionally
+reset after successful creation.
+frontend/components/incident-detail.js: Timeline, notification results,
+assignment, retry, and postmortem controls, with read-only viewer behavior.
+frontend/components/management.js: Services, ownership, teams/members,
+role management, SLA policy, and dead-letter views.
+
+The Express backend and both workers remain intact. Its original static
+frontend is a fallback; the primary frontend is now Next.js at localhost:3000.
+Root package.json provides shortcuts for frontend dev/build/start and backend.
+
+Verification: Production build passed. Browser QA against a disposable
+PostgreSQL schema verified login/logout, incident create/acknowledge/resolve,
+timeline, postmortem, team creation, service ownership, admin screen, and
+viewer restrictions through the Next.js proxy. Checked desktop and 390px
+mobile layout. Tests used preview email mode and never sent real email.
+
+Refinement pass - December 3
+
+Reliability: Notification delivery no longer holds an incident row lock during
+network I/O. Claiming commits the payload and attempt counter with a 30-second
+lease. Recovery keeps the same payload/key, and lease ownership guards
+completion against stale workers. Retries use the first-attempt timestamp.
+
+SLA correctness: Late acknowledgement/resolution records a breach even if
+the scheduler has not run. Database audit triggers record each breach once.
+New incidents snapshot the escalation interval so active policies do not drift.
+
+Efficiency: GET /incidents supports status/search filters, bounded limits,
+and descending-ID cursors. Next.js requests 25 records and offers Previous,
+Next, and Apply filters. Search reaches older incidents instead of searching
+only the latest 100. Added indexes and database statement/lock timeouts.
+
+Operational polish: /ready checks PostgreSQL and Redis, request IDs identify
+failures, request logs omit bodies/credentials, headers reduce browser risks,
+and Redis retries temporary disconnections with bounded backoff.
+
+scripts/dev.mjs and root package.json: npm run dev:all starts API, operations,
+and Next.js; npm run dev:full also starts the Kafka consumer. The script waits
+for readiness, labels logs, checks ports, and stops its children together.
+It does not start databases or kill unrelated processes.
+
+Frontend handles request timeouts and distinguishes a successful save from
+a failed subsequent refresh, reducing accidental resubmission. The old
+useDeferredValue browser-only search is superseded by full-history API search.
+
+Regression tests passed with local PostgreSQL, Redis, Kafka, and mocked email,
+including a held email send during an acknowledgement, expired-lease recovery,
+stale completion protection, late SLA responses, policy snapshots, search older
+than 100 records, cursor coverage, and input validation. Next.js build passed.
+Browser QA verified combined startup, next/previous navigation, and searching
+for an older incident in an isolated schema. No real email was sent.
+
+docs/DESIGN.md explains design tradeoffs and limits; docs/DEMO.md provides a
+repeatable viva walkthrough. No unmeasured performance numbers are claimed.
+
+Editorial monochrome redesign - December 3
+
+Reference: Brutalist UI_UX Design dashboard inspiration supplied by the user.
+This replaces the earlier rounded/shadowed retro direction with an upright,
+flat editorial treatment while retaining the requested professional monochrome.
+
+frontend/app/layout.js: Loads local Barlow Condensed display fonts and DM Sans
+body fonts. These are bundled assets, not runtime external font requests.
+frontend/components/incident-desk.js: Adds an icon-based navigation rail,
+editorial heading, live metric cards, report shortcut, and a compact incident
+grid with separate status/owner and action columns. Existing API actions remain.
+frontend/app/globals.css: Black rail, off-white canvas, square controls,
+thin borders, oversized upright headings, and flat cards without offset
+shadows or tilted panels. Responsive navigation/forms and keyboard focus
+styles were checked. Phosphor supplies the functional icon components.
+
+Verification: Next.js production build passed. Browser checks verified
+login, report shortcut, incident creation/acknowledgement/resolution, Services
+navigation, loaded fonts, no console errors, and no mobile horizontal overflow.
+design-qa.md records source comparison and final desktop/mobile screenshots.
+Tests used disposable database records and preview email mode.
+
+RabbitMQ notification pipeline
+
+backend/schema.sql: Adds dispatch_version, published_at, and short outbox
+publisher leases to notification_jobs. A partial index selects due unpublished
+work. Incident-triggered notification inserts remain in the same transaction.
+
+backend/src/config/rabbitmq.js: Creates durable email/dead queues, reuses a
+confirm channel, publishes persistent routed messages, handles publisher
+returns/backpressure/timeouts, and validates queue names and concurrency.
+Messages contain job IDs/versions, not recipient or incident contents.
+
+backend/src/notification-outbox.js: Claims up to 50 due rows in one transaction,
+publishes outside database locks, then conditionally marks confirmed versions.
+A changed version cannot accidentally be marked published by an older relay.
+Busy delivery leases are durably rescheduled, without immediate requeue loops.
+
+backend/src/operations.js: Supports targeted ID/version claims, stable payloads,
+delivery leases, retry generations, provider error classification, Retry-After,
+and per-process Resend request pacing. The direct deliverOne helper remains
+for low-level tests; production delivery is through the RabbitMQ worker.
+
+backend/src/notification-consumer.js: Push consumer with bounded prefetch,
+manual acknowledgements, duplicate/stale checks, incident-state cancellation,
+and confirmed dead-letter transfers. Unexpected infrastructure failures close
+the session, leaving RabbitMQ to redeliver unacknowledged messages.
+
+backend/src/workers/operations.worker.js: Runs independent SLA and outbox loops;
+broker outages do not stop SLA scans. Reconnects with bounded backoff.
+backend/src/workers/notification.worker.js: Runs email consumption separately,
+reconnects, drains in-flight work on shutdown, and supports safe preview mode.
+backend/src/scripts/notification-status.js: Reports ready messages, consumers,
+dead letters, unpublished outbox jobs, and durable delivery outcomes.
+
+backend/src/routes/operations.routes.js: Admin retries advance the dispatch
+version and clear publication/lease state. API reports RabbitMQ transport.
+scripts/dev.mjs: Combined startup now includes the email worker and allows
+15 seconds for graceful worker shutdown.
+
+backend/test/rabbitmq.test.js: Live isolated-broker tests for publish ambiguity,
+duplicates, unacknowledged redelivery, busy-lease deferral, bounded retries,
+permanent failure, Retry-After, malformed messages, batch concurrency, consumer
+prefetch, and real publisher/email worker processes. Resend calls are mocked
+or preview-only. Existing PostgreSQL/Redis/Kafka regression tests also passed.
+
+Runtime commands: npm run operations publishes jobs; npm run notifications
+consumes them; npm run notifications:status inspects the queues. Root
+npm run dev:all starts the API, both workers, and frontend. RabbitMQ must be
+running separately, just like PostgreSQL/Redis/Kafka.
+
+Design boundary: PostgreSQL schedules durable retries; RabbitMQ dispatches
+ready email tasks; Resend submits email. Durable local classic queues are
+not a replicated RabbitMQ cluster. Provider pacing is per worker; multiple
+workers must share the team's request budget. See README.md for details.

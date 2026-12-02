@@ -1,0 +1,44 @@
+cd /Users/neildavid/Desktop/OpsForge/backend
+brew services start postgresql@17
+brew services start redis
+brew services start rabbitmq
+npm install
+test -f .env || cp .env.example .env
+npm run db:setup
+
+PORT=4001 npm run dev
+
+# Terminal 2: Next.js frontend, open http://localhost:3000
+cd /Users/neildavid/Desktop/OpsForge/frontend
+npm install
+npm run dev
+
+
+cd /Users/neildavid/Desktop/OpsForge/backend
+brew install kafka
+brew services start kafka
+kafka-topics --bootstrap-server localhost:9092 --list
+npm run worker
+
+# Terminal 4: SLA tracking, escalation, notification queue
+cd /Users/neildavid/Desktop/OpsForge/backend
+npm run operations
+
+# Terminal 5: RabbitMQ email consumer
+cd /Users/neildavid/Desktop/OpsForge/backend
+npm run notifications
+
+# Queue diagnostics (no emails sent)
+npm run notifications:status
+
+# Instead of separate app terminals, from the project root:
+# npm run dev:all
+# npm run dev:full
+
+# Optional: grant administrator access to your existing account
+# npm run admin -- your-email@example.com
+
+# Tests (emails are mocked)
+cd /Users/neildavid/Desktop/OpsForge/backend
+TEST_KAFKA=1 npm test
+TEST_RABBITMQ=1 TEST_KAFKA=1 npm test

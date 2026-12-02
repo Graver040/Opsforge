@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpsForge | Incident Desk</title>
+  <link rel="stylesheet" href="/desk.css">
+  <script type="module" src="/desk.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">OPSFORGE / RESPONSE CONSOLE</p>
+      <h1>Incident Desk</h1>
+      <p>Track what broke, who responded, and when it was resolved.</p>
+    </header>
+    <p id="notice" role="status"></p>
+    <section id="signin">
+      <h2>Sign in</h2>
+      <form id="login">
+        <label>Email <input name="email" type="email" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Sign in</button>
+      </form>
+    </section>
+    <section id="signup">
+      <details>
+        <summary>Create an account</summary>
+        <form id="register">
+          <label>Name <input name="name" maxlength="100" autocomplete="name" required></label>
+          <label>Email <input name="email" type="email" autocomplete="username" required></label>
+          <label>Password <input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+          <button>Create account</button>
+        </form>
+      </details>
+    </section>
+    <div id="workspace" hidden>
+      <div class="toolbar">
+        <span id="identity"></span>
+        <button id="refresh" type="button">Refresh</button>
+        <button id="logout" type="button">Sign out</button>
+      </div>
+      <div class="panels">
+        <section>
+          <h2>Operations overview</h2>
+          <p id="stats"></p>
+          <p id="queue"></p>
+          <label>Filter incidents
+            <select id="status-filter">
+              <option value="">All statuses</option>
+              <option>OPEN</option><option>ACKNOWLEDGED</option><option>RESOLVED</option>
+            </select>
+          </label>
+        </section>
+        <section>
+          <h2>Add a service</h2>
+          <form id="service">
+            <label>Name <input name="name" placeholder="payment-api" maxlength="100" required></label>
+            <label>Description <textarea name="description" maxlength="2000"></textarea></label>
+            <button>Add service</button>
+          </form>
+        </section>
+        <section>
+          <h2>Report an incident</h2>
+          <form id="incident">
+            <label>Service <select name="service_id" id="service-picker" required></select></label>
+            <label>Title <input name="title" maxlength="200" required></label>
+            <label>Severity
+              <select name="severity">
+                <option>SEV-1</option><option>SEV-2</option><option>SEV-3</option><option>SEV-4</option>
+              </select>
+            </label>
+            <label>Description <textarea name="description" maxlength="2000"></textarea></label>
+            <div class="toolbar">
+              <button name="mode" value="manual">Create incident</button>
+              <button name="mode" value="alert">Send Kafka alert</button>
+            </div>
+          </form>
+        </section>
+      </div>
+      <section>
+        <h2>Recent incidents</h2>
+        <ul id="incidents"></ul>
+      </section>
+      <section id="detail-panel" hidden>
+        <h2 id="detail-heading">Incident details</h2>
+        <p id="detail-description"></p>
+        <p id="detail-deadlines"></p>
+        <form id="assign">
+          <input name="incident_id" type="hidden">
+          <label>Assigned operator <select name="user_id" class="user-picker"></select></label>
+          <button>Assign incident</button>
+        </form>
+        <h3>Timeline</h3>
+        <ul id="timeline"></ul>
+        <h3>Notifications</h3>
+        <ul id="deliveries"></ul>
+        <form id="postmortem">
+          <input name="incident_id" type="hidden">
+          <label>Postmortem (after resolution)
+            <textarea name="postmortem" maxlength="20000" rows="6" placeholder="Impact, root cause, fix, and prevention"></textarea>
+          </label>
+          <button>Save postmortem</button>
+        </form>
+      </section>
+      <details>
+        <summary>Teams and service ownership</summary>
+        <div class="panels">
+          <section>
+            <h2>Create a team</h2>
+            <form id="team">
+              <label>Team name <input name="name" maxlength="100" required></label>
+              <button>Create team</button>
+            </form>
+            <ul id="team-list"></ul>
+          </section>
+          <section>
+            <h2>Add team member</h2>
+            <form id="membership">
+              <label>Team <select name="team_id" class="team-picker" required></select></label>
+              <label>User <select name="user_id" class="user-picker" required></select></label>
+              <label><input type="checkbox" name="escalation"> Use as escalation contact</label>
+              <button>Add member</button>
+            </form>
+          </section>
+          <section>
+            <h2>Service ownership</h2>
+            <form id="ownership">
+              <label>Service <select name="service_id" class="service-picker" required></select></label>
+              <label>Team <select name="team_id" class="team-picker" required></select></label>
+              <label>Primary on-call <select name="on_call_id" class="user-picker" required></select></label>
+              <button>Set ownership</button>
+            </form>
+          </section>
+        </div>
+      </details>
+      <details id="admin-panel" hidden>
+        <summary>Administration</summary>
+        <div class="panels">
+          <section>
+            <h2>User permissions</h2>
+            <form id="role">
+              <label>User <select name="user_id" class="user-picker" required></select></label>
+              <label>Role <select name="role"><option>operator</option><option>viewer</option><option>admin</option></select></label>
+              <button>Change role</button>
+            </form>
+          </section>
+          <section>
+            <h2>SLA policy</h2>
+            <p>Changes apply to new incidents. Minimum duration: 10 seconds.</p>
+            <ul id="policy-list"></ul>
+            <form id="policy">
+              <label>Severity <select name="severity"><option>SEV-1</option><option>SEV-2</option><option>SEV-3</option><option>SEV-4</option></select></label>
+              <label>Acknowledge within (seconds) <input type="number" name="acknowledge_seconds" min="10" max="86400" required></label>
+              <label>Resolve within (seconds) <input type="number" name="resolve_seconds" min="10" max="604800" required></label>
+              <label>Escalation interval (seconds) <input type="number" name="escalation_seconds" min="10" max="86400" required></label>
+              <button>Save policy</button>
+            </form>
+          </section>
+        </div>
+        <ul id="dead-letters"></ul>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

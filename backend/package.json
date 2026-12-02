@@ -1,0 +1,28 @@
+{
+  "name": "opsforge-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file=.env --watch src/server.js",
+    "start": "node --env-file=.env src/server.js",
+    "worker": "node --env-file=.env src/workers/alert.worker.js",
+    "operations": "node --env-file=.env src/workers/operations.worker.js",
+    "notifications": "node --env-file=.env src/workers/notification.worker.js",
+    "notifications:status": "node --env-file=.env src/scripts/notification-status.js",
+    "db:setup": "node --env-file=.env src/scripts/setup.js",
+    "admin": "node --env-file=.env src/scripts/admin.js",
+    "test": "node --env-file=.env --test --test-concurrency=1 test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "amqplib": "^2.4.3",
+    "bcryptjs": "^3.0.2",
+    "express": "^5.1.0",
+    "kafkajs": "^2.2.4",
+    "pg": "^8.16.0",
+    "redis": "^5.0.0"
+  }
+}

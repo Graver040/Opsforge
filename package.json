@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "scripts": {
+    "dev:all": "node scripts/dev.mjs",
+    "dev:full": "node scripts/dev.mjs --kafka",
+    "test": "npm --prefix backend test",
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "start": "npm --prefix frontend run start",
+    "backend": "npm --prefix backend run dev"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3"
+  }
+}

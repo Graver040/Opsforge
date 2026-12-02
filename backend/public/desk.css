@@ -1,0 +1,36 @@
+:root {
+  color-scheme: light;
+  --paper: #fffdf6;
+  --ink: #1d271f;
+  --accent: #285543;
+  --line: #b7bdab;
+  font-family: Georgia, serif;
+  color: var(--ink);
+  background: radial-gradient(ellipse at top left, #e2ead0, #f6eee0 70%);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+main { max-width: 72rem; margin: auto; padding: clamp(1rem, 5vw, 4rem); }
+header { border-bottom: 2px solid var(--ink); padding-bottom: 1rem; }
+.eyebrow { font: 700 .8rem monospace; letter-spacing: .14em; }
+h1 { font-size: clamp(3rem, 8vw, 6rem); letter-spacing: -.06em; margin: 0; }
+h2 { margin-top: 0; }
+section { background: var(--paper); border: 1px solid var(--line); padding: 1.4rem; margin-bottom: 1rem; }
+#signin { max-width: 28rem; }
+#notice { min-height: 1.4rem; font-weight: bold; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.toolbar { display: flex; gap: .65rem; flex-wrap: wrap; align-items: center; margin-bottom: .8rem; }
+#identity { margin-right: auto; }
+label { display: grid; gap: .3rem; margin-bottom: .8rem; }
+input, select, textarea, button { font: 1rem Georgia, serif; padding: .55rem; }
+input, select, textarea { width: 100%; background: white; border: 1px solid var(--line); }
+button { background: var(--accent); color: white; border: 1px solid var(--accent); cursor: pointer; }
+button:disabled { opacity: .55; cursor: wait; }
+summary { cursor: pointer; font-size: 1.2rem; padding: 1rem 0; }
+input[type="checkbox"] { width: auto; justify-self: start; }
+#detail-panel { border-left: 4px solid var(--accent); }
+#timeline li, #deliveries li { font-size: .9rem; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #b66025; outline-offset: 2px; }
+ul { padding: 0; margin: 0; list-style: none; }
+li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; padding: .7rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
